@@ -103,6 +103,96 @@ namespace BetterCruiserSync
             }
         }
 
+        // Trigger sync when game starts (lever pulled)
+        [HarmonyPatch(typeof(StartOfRound), "StartGame")]
+        [HarmonyPostfix]
+        private static void StartGamePostfix()
+        {
+            logger?.LogInfo("[BetterCruiserSync] Game started (lever pulled), checking cruiser sync...");
+
+            VehicleController cruiser = StartOfRound.Instance.attachedVehicle;
+            if (cruiser != null)
+            {
+                if (GameNetworkManager.Instance.isHostingGame)
+                {
+                    // HOST: Send current state to all clients
+                    StartOfRound.Instance.StartCoroutine(SendCruiserStateOnGameStart(cruiser));
+                }
+                else
+                {
+                    // CLIENT: Request sync from host
+                    StartOfRound.Instance.StartCoroutine(RequestSyncOnGameStart(cruiser));
+                }
+            }
+        }
+
+        private static IEnumerator SendCruiserStateOnGameStart(VehicleController cruiser)
+        {
+            yield return new WaitForSeconds(1f);
+
+            if (cruiser.magnetedToShip)
+            {
+                logger?.LogInfo("[BetterCruiserSync] HOST: Game started, sending cruiser state to all clients");
+
+                Traverse vehicleTraverse = Traverse.Create(cruiser);
+                Vector3 magnetPos = vehicleTraverse.Field("magnetTargetPosition").GetValue<Vector3>();
+                Quaternion magnetRot = vehicleTraverse.Field("magnetTargetRotation").GetValue<Quaternion>();
+
+                cruiser.MagnetCarClientRpc(magnetPos, magnetRot.eulerAngles, 0);
+            }
+        }
+
+        private static IEnumerator RequestSyncOnGameStart(VehicleController cruiser)
+        {
+            yield return new WaitForSeconds(1f);
+
+            if (cruiser.magnetedToShip)
+            {
+                Traverse vehicleTraverse = Traverse.Create(cruiser);
+                Vector3 magnetTargetPos = vehicleTraverse.Field("magnetTargetPosition").GetValue<Vector3>();
+
+                if (magnetTargetPos == Vector3.zero)
+                {
+                    logger?.LogInfo("[BetterCruiserSync] CLIENT: Game started, DESYNC DETECTED: Requesting state from host");
+
+                    bool receivedResponse = false;
+
+                    try
+                    {
+                        cruiser.MagnetCarServerRpc(Vector3.zero, Vector3.zero, (int)GameNetworkManager.Instance.localPlayerController.playerClientId);
+                        logger?.LogInfo("[BetterCruiserSync] CLIENT: Sync request sent to host");
+                    }
+                    catch (Exception e)
+                    {
+                        logger?.LogError($"[BetterCruiserSync] CLIENT: Failed to send sync request: {e}");
+                    }
+
+                    // Wait for response
+                    float waitTime = 0f;
+                    while (waitTime < 3f)
+                    {
+                        yield return new WaitForSeconds(0.5f);
+                        waitTime += 0.5f;
+
+                        magnetTargetPos = vehicleTraverse.Field("magnetTargetPosition").GetValue<Vector3>();
+                        if (magnetTargetPos != Vector3.zero)
+                        {
+                            logger?.LogInfo("[BetterCruiserSync] CLIENT: Position synced from host!");
+                            receivedResponse = true;
+                            break;
+                        }
+                    }
+
+                    // Calculate locally if no response
+                    if (!receivedResponse)
+                    {
+                        logger?.LogInfo("[BetterCruiserSync] CLIENT: No response - calculating position locally");
+                        CalculateAndFixCruiserPosition(cruiser, vehicleTraverse);
+                    }
+                }
+            }
+        }
+
         private static IEnumerator RequestSyncFromHost(VehicleController vehicle)
         {
             logger?.LogInfo("[BetterCruiserSync] CLIENT: Requesting sync from host...");
