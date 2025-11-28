@@ -60,48 +60,15 @@ namespace BetterCruiserSync
 
             logger?.LogInfo($"[BetterCruiserSync] HOST: Client {clientId} connected, checking cruiser state...");
 
-            // Wait for the client to fully load and spawn before sending cruiser state
+            // Wait briefly before sending cruiser state
             StartOfRound.Instance.StartCoroutine(SendCruiserStateToNewClient(clientId));
         }
 
         private static IEnumerator SendCruiserStateToNewClient(ulong clientId)
         {
-            // Wait for client to be ready - increased for v56
-            float waitTime = 0f;
-            float maxWaitTime = 15f;
-
-            logger?.LogInfo($"[BetterCruiserSync] HOST: Waiting for client {clientId} to fully spawn...");
-
-            // Wait until the player object actually exists and is controlled
-            while (waitTime < maxWaitTime)
-            {
-                yield return new WaitForSeconds(0.5f);
-                waitTime += 0.5f;
-
-                // Check if player is actually spawned and controlled
-                PlayerControllerB playerController = StartOfRound.Instance.allPlayerScripts
-                    .FirstOrDefault(p => p != null && p.actualClientId == clientId && p.isPlayerControlled);
-
-                if (playerController != null)
-                {
-                    logger?.LogInfo($"[BetterCruiserSync] HOST: Player {clientId} is now spawned after {waitTime}s");
-                    break;
-                }
-
-                if (waitTime % 2f == 0f) // Log every 2 seconds
-                {
-                    logger?.LogInfo($"[BetterCruiserSync] HOST: Still waiting for player {clientId} to spawn... ({waitTime}s)");
-                }
-            }
-
-            if (waitTime >= maxWaitTime)
-            {
-                logger?.LogWarning($"[BetterCruiserSync] HOST: Player {clientId} never fully spawned, aborting sync");
-                yield break;
-            }
-
-            // Add another small delay after spawn confirmation to ensure everything is ready
-            yield return new WaitForSeconds(1f);
+            // Short wait for network to stabilize
+            logger?.LogInfo($"[BetterCruiserSync] HOST: Waiting briefly for client {clientId} connection to stabilize...");
+            yield return new WaitForSeconds(5f);
 
             // Find the cruiser
             VehicleController cruiser = StartOfRound.Instance.attachedVehicle;
@@ -140,16 +107,8 @@ namespace BetterCruiserSync
         {
             logger?.LogInfo("[BetterCruiserSync] CLIENT: Requesting sync from host...");
 
-            // Wait longer for network to settle in v56
+            // Brief wait for network to settle
             yield return new WaitForSeconds(5f);
-
-            // Ensure we're actually in-game and not in a weird state
-            if (GameNetworkManager.Instance?.localPlayerController == null ||
-                !GameNetworkManager.Instance.localPlayerController.isPlayerControlled)
-            {
-                logger?.LogWarning("[BetterCruiserSync] CLIENT: Player not fully loaded yet, aborting sync request");
-                yield break;
-            }
 
             // Check if cruiser is magnetized but we don't have position data
             if (vehicle.magnetedToShip)
@@ -179,7 +138,7 @@ namespace BetterCruiserSync
 
                     // Wait for response (check if position got updated)
                     float waitTime = 0f;
-                    while (waitTime < 5f) // Increased from 3f to 5f
+                    while (waitTime < 3f)
                     {
                         yield return new WaitForSeconds(0.5f);
                         waitTime += 0.5f;
